@@ -1,0 +1,117 @@
+# .gitignore pattern parser and matcher implemented in mq
+# https://git-scm.com/docs/gitignore
+
+def _gi_regex_escape_char(c):
+  if (contains(".^$+(){}|]\\", c)): "\\" + c
+  else: c
+end
+
+# Parses a `[...]` character class starting at `pattern[start]` (the `[`).
+# Returns `[next_pos, regex_fragment]`; falls back to a literal `\[` if
+# the class is unterminated.
+def _gi_char_class(pattern, start):
+  var j = start + 1
+  | let n = len(pattern)
+  | var neg = false
+  | let _ = if (j < n && (pattern[j] == "!" || pattern[j] == "^")):
+      do neg = true | j += 1 | true end
+    else:
+      true
+  | var body = ""
+  | let _ = if (j < n && pattern[j] == "]"):
+      do body = body + "\\]" | j += 1 | body end
+    else:
+      body
+  | var done = false
+  | let _ = while (j < n && !done):
+      if (pattern[j] == "]"):
+        do done = true | body end
+      else:
+        do body = body + pattern[j] | j += 1 | body end
+    end
+  | if (!done):
+      [start + 1, "\\["]
+    else:
+      [j + 1, "[" + (if (neg): "^" else: "") + body + "]"]
+end
+
+# Translates a single gitignore glob (no leading `!`, trailing `/`, or
+# leading `/` — those are handled by `_gi_build_entry`) into a regex body.
+def _gi_glob_to_regex_body(pattern):
+  var i = 0
+  | let n = len(pattern)
+  | var out = ""
+  | let _ = while (i < n):
+      let c = pattern[i]
+      | if (c == "\\" && i + 1 < n):
+          do out = out + _gi_regex_escape_char(pattern[i + 1]) | i += 2 | out end
+        elif (c == "*" && i + 1 < n && pattern[i + 1] == "*" && i + 2 < n && pattern[i + 2] == "/"):
+          do out = out + "(?:.*/)?" | i += 3 | out end
+        elif (c == "*" && i + 1 < n && pattern[i + 1] == "*"):
+          do out = out + ".*" | i += 2 | out end
+        elif (c == "*"):
+          do out = out + "[^/]*" | i += 1 | out end
+        elif (c == "?"):
+          do out = out + "[^/]" | i += 1 | out end
+        elif (c == "["):
+          do
+            let r = _gi_char_class(pattern, i)
+            | out = out + r[1]
+            | i = r[0]
+            | out
+          end
+        else:
+          do out = out + _gi_regex_escape_char(c) | i += 1 | out end
+    end
+  | out
+end
+
+# Builds a pattern entry from a trimmed, non-comment gitignore line.
+def _gi_build_entry(line0):
+  let escaped_negate = starts_with(line0, "\\!")
+  | let negated = starts_with(line0, "!") && !escaped_negate
+  | let line1 = if (escaped_negate): "!" + slice(line0, 2, len(line0))
+    elif (negated): slice(line0, 1, len(line0))
+    else: line0
+  | let dir_only = ends_with(line1, "/") && len(line1) > 1
+  | let line2 = if (dir_only): slice(line1, 0, len(line1) - 1) else: line1
+  | let leading_slash = starts_with(line2, "/")
+  | let line3 = if (leading_slash): slice(line2, 1, len(line2)) else: line2
+  | if (line3 == ""):
+      None
+    else:
+      do
+        let anchored = leading_slash || contains(line3, "/")
+        | let body = _gi_glob_to_regex_body(line3)
+        | let prefix = if (anchored): "^" else: "^(?:.*/)?"
+        | let suffix = if (dir_only): "(?:/.*)?$" else: "$"
+        | {"pattern": line0, "regex": prefix + body + suffix, "negate": negated, "dir_only": dir_only}
+      end
+end
+
+def _gi_parse_line(raw_line):
+  let line = trim(raw_line)
+  | if (line == ""): None
+    elif (starts_with(line, "\\#")): _gi_build_entry(slice(line, 1, len(line)))
+    elif (starts_with(line, "#")): None
+    else: _gi_build_entry(line)
+end
+
+# Parses the contents of a `.gitignore` file into an array of pattern
+# entries: `{"pattern": <original line>, "regex": <compiled regex>,
+# "negate": <bool>, "dir_only": <bool>}`. Blank lines and `#` comments are
+# skipped.
+def gitignore_parse(input):
+  compact(map(lines(replace(to_string(input), "\r\n", "\n")), fn(l): _gi_parse_line(l);))
+end
+
+# Tests whether `path` is ignored by the given parsed patterns (as returned
+# by `gitignore_parse`). Later patterns take precedence, and a `!`-negated
+# pattern re-includes a path matched by an earlier pattern.
+def gitignore_match(patterns, path):
+  let p = ltrimstr(path, "/")
+  | fold(patterns, false, fn(acc, pat): if (is_regex_match(p, pat["regex"])): !pat["negate"] else: acc;)
+end
+
+# Parses `text` as `.gitignore` contents and tests `path` against it in one call.
+def gitignore_is_ignored(text, path): gitignore_match(gitignore_parse(text), path);

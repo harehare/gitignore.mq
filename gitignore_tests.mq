@@ -1,0 +1,114 @@
+include "test"
+| include "gitignore"
+|
+
+def test_simple_wildcard_matches_any_depth():
+  assert(gitignore_is_ignored("*.log", "app.log"))
+  | assert(gitignore_is_ignored("*.log", "src/app.log"))
+  | assert(!gitignore_is_ignored("*.log", "app.log.txt"))
+end
+
+def test_question_mark_matches_single_char():
+  assert(gitignore_is_ignored("file?.txt", "file1.txt"))
+  | assert(!gitignore_is_ignored("file?.txt", "file12.txt"))
+end
+
+def test_leading_slash_anchors_to_root():
+  assert(gitignore_is_ignored("/root.txt", "root.txt"))
+  | assert(!gitignore_is_ignored("/root.txt", "src/root.txt"))
+end
+
+def test_inner_slash_anchors_to_root():
+  assert(gitignore_is_ignored("src/foo.txt", "src/foo.txt"))
+  | assert(!gitignore_is_ignored("src/foo.txt", "other/src/foo.txt"))
+end
+
+def test_no_slash_matches_any_depth():
+  assert(gitignore_is_ignored("foo.txt", "foo.txt"))
+  | assert(gitignore_is_ignored("foo.txt", "a/b/foo.txt"))
+end
+
+def test_trailing_slash_is_dir_only_and_matches_contents():
+  assert(gitignore_is_ignored("node_modules/", "node_modules"))
+  | assert(gitignore_is_ignored("node_modules/", "node_modules/pkg/index.js"))
+end
+
+def test_trailing_slash_matches_any_depth_when_unanchored():
+  assert(gitignore_is_ignored("build/", "a/b/build/file.txt"))
+end
+
+def test_double_star_middle_matches_zero_or_more_dirs():
+  assert(gitignore_is_ignored("src/**/*.rs", "src/a.rs"))
+  | assert(gitignore_is_ignored("src/**/*.rs", "src/a/b/c.rs"))
+end
+
+def test_double_star_trailing_matches_everything_inside():
+  assert(gitignore_is_ignored("build/**", "build/x/y.txt"))
+  | assert(!gitignore_is_ignored("build/**", "build"))
+end
+
+def test_character_class_matches_listed_chars():
+  assert(gitignore_is_ignored("[Tt]est.md", "Test.md"))
+  | assert(gitignore_is_ignored("[Tt]est.md", "test.md"))
+  | assert(!gitignore_is_ignored("[Tt]est.md", "best.md"))
+end
+
+def test_character_class_range():
+  assert(gitignore_is_ignored("file[0-9].txt", "file5.txt"))
+  | assert(!gitignore_is_ignored("file[0-9].txt", "fileA.txt"))
+end
+
+def test_character_class_negation():
+  assert(gitignore_is_ignored("[!a-c]*.txt", "dfile.txt"))
+  | assert(!gitignore_is_ignored("[!a-c]*.txt", "afile.txt"))
+end
+
+def test_negation_reincludes_path():
+  let patterns = gitignore_parse("*.log\n!important.log")
+  | assert(!gitignore_match(patterns, "important.log"))
+  | assert(gitignore_match(patterns, "other.log"))
+end
+
+def test_later_pattern_wins():
+  let patterns = gitignore_parse("*.log\n!important.log\nimportant.log")
+  | assert(gitignore_match(patterns, "important.log"))
+end
+
+def test_blank_lines_and_comments_are_skipped():
+  let patterns = gitignore_parse("\n# comment\n\n*.log\n")
+  | assert_eq(len(patterns), 1)
+  | assert_eq(patterns[0]["pattern"], "*.log")
+end
+
+def test_escaped_leading_hash_is_literal():
+  let patterns = gitignore_parse("\\#notacomment")
+  | assert_eq(len(patterns), 1)
+  | assert(gitignore_match(patterns, "#notacomment"))
+end
+
+def test_escaped_leading_bang_is_literal():
+  let patterns = gitignore_parse("\\!literal.txt")
+  | assert_eq(patterns[0]["negate"], false)
+  | assert(gitignore_match(patterns, "!literal.txt"))
+end
+
+def test_dot_in_pattern_is_literal_not_any_char():
+  assert(!gitignore_is_ignored("app.log", "appXlog"))
+end
+
+def test_leading_path_slash_on_query_is_ignored():
+  assert(gitignore_is_ignored("*.log", "/app.log"))
+end
+
+def test_realistic_gitignore():
+  let content = "# dependencies\nnode_modules/\n\n# build output\ndist/\nbuild/**\n\n# logs\n*.log\n!important.log\n\n/config.local.toml\n"
+  | let patterns = gitignore_parse(content)
+  | assert(gitignore_match(patterns, "node_modules/pkg/index.js"))
+  | assert(gitignore_match(patterns, "dist/bundle.js"))
+  | assert(gitignore_match(patterns, "build/out.txt"))
+  | assert(gitignore_match(patterns, "app.log"))
+  | assert(!gitignore_match(patterns, "important.log"))
+  | assert(gitignore_match(patterns, "config.local.toml"))
+  | assert(!gitignore_match(patterns, "src/config.local.toml"))
+  | assert(!gitignore_match(patterns, "src/main.rs"))
+end
