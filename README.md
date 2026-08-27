@@ -23,7 +23,7 @@ cp gitignore.mq ~/.local/mq/config/
 ### HTTP Import
 
 ```sh
-mq -I raw 'import "github.com/harehare/gitignore.mq" | gitignore::gitignore_is_ignored(read_file(".gitignore"), "node_modules/pkg/index.js")' -I null
+mq --allow-http-import -I raw 'import "github.com/harehare/gitignore.mq" | gitignore::gitignore_is_ignored(read_file(".gitignore"), "node_modules/pkg/index.js")' -I null
 ```
 
 ## API
